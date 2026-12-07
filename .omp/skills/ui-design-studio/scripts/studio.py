@@ -1167,6 +1167,21 @@ def validate_active_theme(registry, ids):
     require(isinstance(active.get("activationReceipt"), str) and active["activationReceipt"].strip()
             and len(active["activationReceipt"]) <= 128, "Existing active theme receipt is invalid")
 
+@contextmanager
+def registry_lock(themes):
+    lock = safe_path(themes, ".registry.lock", must_exist=False)
+    try:
+        descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError as exc:
+        raise StudioError("Registry is locked by another finalization. Inspect that operation before retrying; do not remove a live lock.") from exc
+    try:
+        os.write(descriptor, f"{os.getpid()} {now()}\n".encode())
+        yield
+    finally:
+        os.close(descriptor)
+        lock.unlink(missing_ok=True)
+
+
 def registry_read(root):
     path = root / "registry.json"
     if not path.exists():
@@ -1678,13 +1693,7 @@ def register_theme(repo, theme_id, run_path, make_default=False):
     run_result = check_run(run_path)
     require(run_result["status"] == "PASS", f"Run is {run_result['status']}: {run_result['pending'] + run_result['errors']}")
     require(run_result["themeId"] == theme_id and run_result["themeDigest"] == verification["themeDigest"], "Run theme ID/digest does not match the current theme")
-    lock = safe_path(themes, ".registry.lock", must_exist=False)
-    try:
-        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    except FileExistsError as exc:
-        raise StudioError("Registry is locked by another finalization. Inspect that operation before retrying; do not remove a live lock.") from exc
-    try:
-        os.write(fd, f"{os.getpid()} {now()}\n".encode())
+    with registry_lock(themes):
         registry = registry_read(themes)
         first = len(registry["themes"]) == 0
         run_document = read_json(Path(run_path) / "run.json")
@@ -1720,9 +1729,6 @@ def register_theme(repo, theme_id, run_path, make_default=False):
             backup.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, backup)
         atomic_json(path, registry)
-    finally:
-        os.close(fd)
-        lock.unlink(missing_ok=True)
     return _registered_result({"status": "PASS", "registry": str(path), "defaultTheme": registry["defaultTheme"],
             "activeTheme": registry.get("activeTheme"), "backup": str(backup) if backup else None,
             "message": "Registry and active-theme selection updated atomically; the application adapter resolves this record before loading local theme assets."}, run_path, repo)
@@ -1740,7 +1746,8 @@ def restore_theme(repo, backup):
     require(restored.get("defaultTheme") is None or restored["defaultTheme"] in ids, "Theme registry backup has an invalid default")
     validate_active_theme(restored, ids)
     path = themes / "registry.json"
-    atomic_json(path, restored)
+    with registry_lock(themes):
+        atomic_json(path, restored)
     return {"status": "PASS", "registry": str(path), "restoredFrom": str(candidate), "defaultTheme": restored.get("defaultTheme"), "activeTheme": restored.get("activeTheme")}
 def semver_newer(candidate, previous):
     """Compare SemVer precedence without runtime dependencies; build metadata is ignored."""

@@ -8,15 +8,15 @@ The M8 gate receipt binds artifact verification to the source commit and manifes
 | Check | Observed result | Scope |
 | --- | --- | --- |
 | Core and web receipts | PASS | M0-M8 focused gates on the clean candidate |
-| Full Python suite | PASS; 387 tests and 230 subtests | `tests`, excluding the browser matrix |
-| Dashboard browser matrix | PASS; 15 tests each | Chromium, Firefox, and WebKit |
+| Full Python suite | PASS; 397 tests and 230 subtests | `tests`, excluding the browser matrix |
+| Dashboard browser matrix | PASS; 15 tests | Chromium, Firefox, and WebKit |
 | Standalone OMP host regression | PASS; 53 tests | Live no-tools RPC readiness and UI Design Studio discovery |
 | Rebuild-pack tests | PASS; 19 tests and 40 subtests | `.prism-rebuild/tools/test_tools.py` |
 | Python distributions | PASS | Wheel, sdist, and source ZIP built from the current source |
-| Manifest and archive verification | PASS; 201 source hashes | `scripts/package_release.py --check`, ZIP CRC, sidecar, and private-path exclusion |
-| Installer regression | PASS; 32 tests | Project-local install, update, restore, conflict, and portability behavior |
+| Manifest and archive verification | PASS; 202 source hashes | `scripts/package_release.py --check`, ZIP CRC, sidecar, and private-path exclusion |
+| Installer regression | PASS | Project-local install, update, restore, conflict, and portability behavior |
 | Node extension suite | PASS; 53 tests | `tests/test_progress_extension.mjs` |
-| M8 reproducibility | PASS | Source ZIP, sdist, and wheel rebuilt and byte-compared with reviewed artifacts |
+| M8 reproducibility | PASS | Source ZIP, sdist, and wheel rebuilt and byte-compared with current source |
 | GitHub CI | PASS; 10 of 10 checks | Required release workflow lanes |
 | Trivy filesystem scan | PASS | No medium, high, or critical findings |
 

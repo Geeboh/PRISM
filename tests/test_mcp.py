@@ -233,6 +233,21 @@ class MCPProtocolTests(unittest.IsolatedAsyncioTestCase):
             result = await self.call_failure(client, "ui_design_command", envelope=envelope)
             self.assertIn("sourceRoot", json.dumps(result.structuredContent))
 
+    async def test_command_approval_is_browser_only(self):
+        bound_project = "repo-" + hashlib.sha256(str(self.repo.resolve()).encode()).hexdigest()[:32]
+        envelope = {
+            "command": "approval.decide",
+            "operationId": "approval-browser-only",
+            "idempotencyKey": "approval-browser-only",
+            "actor": {"principal": "mcp-" + bound_project, "kind": "agent", "mode": "guided"},
+            "scope": {"projectId": bound_project},
+            "expectedVersions": [],
+            "payload": {"runId": "run", "artifactDigest": "a" * 64, "outcome": "approved"},
+        }
+        async with self.connect() as (client, unused):
+            result = await self.call_failure(client, "ui_design_command", envelope=envelope)
+            self.assertIn("browser dashboard", result.structuredContent["error"])
+
     async def test_start_resume_progress_artwork_and_review_preserve_pending_gates(self):
         async with self.connect() as (client, unused):
             started = await self.start(client)

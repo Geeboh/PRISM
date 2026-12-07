@@ -82,6 +82,8 @@ MAX_HISTORY = 128
 MAX_SNAPSHOT_ITEMS = 256
 MAX_TASKS = 256
 OBSERVER_MAX_AGE_SECONDS = 90
+SHUTDOWN_TIMEOUT_SECONDS = 30.0
+
 ATTACHMENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,159}\Z")
 ATTACHMENT_MIME = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}
 ANNOTATION_TOOLS = {"arrow", "line", "curve", "rectangle", "ellipse", "text"}
@@ -528,8 +530,13 @@ class ReferenceLibrary:
     def records(self):
         if not self.directory.exists() or not self.directory.is_dir():
             return []
+        targets = []
+        for target in self.directory.iterdir():
+            if len(targets) >= MAX_REFERENCES:
+                break
+            targets.append(target)
         records = []
-        for target in sorted(self.directory.iterdir(), key=lambda path: path.name)[:MAX_REFERENCES]:
+        for target in sorted(targets, key=lambda path: path.name):
             if target.is_symlink() or not target.is_dir() or not REFERENCE_ID.fullmatch(target.name):
                 continue
             try:
@@ -1074,6 +1081,9 @@ class ArtworkLibrary:
              and all(isinstance(key, str) and isinstance(value, str) and HASH.fullmatch(value) for key, value in index["current"].items())
              and all(isinstance(value, str) and HASH.fullmatch(value) for value in index["versions"])
              and len(index["versions"]) == len(set(index["versions"])), "Invalid artwork publication index")
+        if len(index["versions"]) > MAX_HISTORY:
+            index["versions"] = index["versions"][-MAX_HISTORY:]
+            self.studio.atomic_json(self.studio.safe_path(self.directory, "index.json", must_exist=False), index)
         return index
 
     def remember(self, relative, version):
@@ -1081,7 +1091,7 @@ class ArtworkLibrary:
         if index["current"].get(relative) == version and version in index["versions"]:
             return
         index["current"][relative] = version
-        index["versions"] = [value for value in index["versions"] if value != version] + [version]
+        index["versions"] = ([value for value in index["versions"] if value != version] + [version])[-MAX_HISTORY:]
         self.studio.atomic_json(self.studio.safe_path(self.directory, "index.json", must_exist=False), index)
 
     def retain(self, relative, strict=True):
@@ -1122,11 +1132,12 @@ class ArtworkLibrary:
         self.remember(relative, version)
         return record, warnings
 
-    def discover(self):
+    def discover(self, limit=None):
         studio, root = self.studio, self.root
         warnings = []
         import_theme_art(studio, root, self.repo)
         index = self.publication_index()
+        found = 0
         for directory, dirs, names in os.walk(root, followlinks=False):
             base = Path(directory)
             dirs[:] = sorted(name for name in dirs if name not in EXCLUDED and not name.startswith(".") and not (base / name).is_symlink())
@@ -1134,6 +1145,9 @@ class ArtworkLibrary:
                 source = base / name
                 if source.is_symlink() or source.suffix.lower() not in VISUAL or name.startswith("."):
                     continue
+                if limit is not None and found >= limit:
+                    break
+                found += 1
                 relative = source.relative_to(root).as_posix()
                 current = index["current"].get(relative)
                 if current:
@@ -1150,7 +1164,9 @@ class ArtworkLibrary:
                     warnings.extend(dependency_warnings)
                 except (studio.StudioError, OSError, UnicodeError, ValueError, TypeError) as exc:
                     warnings.append(f"Artwork {relative}: {exc}")
-        return self.records(), warnings
+            if limit is not None and found >= limit:
+                break
+        return self.records(limit=limit), warnings
 
     def _manifest(self, directory):
         record = self.studio.read_json(self.studio.safe_path(directory, "manifest.json"))
@@ -1162,18 +1178,35 @@ class ArtworkLibrary:
              "Immutable artwork manifest changed")
         return record
 
-    def records(self):
+    def records(self, limit=None):
         if not self.directory.exists():
             return []
+        index = self.publication_index()
+        versions = []
+        seen = set()
+        for version in index["current"].values():
+            if limit is not None and len(versions) >= limit:
+                break
+            if version not in seen:
+                seen.add(version)
+                versions.append(version)
+        for version in reversed(index["versions"]):
+            if limit is not None and len(versions) >= limit:
+                break
+            if version not in seen:
+                seen.add(version)
+                versions.append(version)
         records = []
-        for path in sorted(self.directory.iterdir()):
-            if path.is_symlink() or not path.is_dir() or not HASH.fullmatch(path.name):
+        for version in versions:
+            path = self.directory / version
+            if path.is_symlink() or not path.is_dir():
                 continue
             try:
+                path = self.studio.safe_path(self.directory, version, allow_dir=True)
                 records.append(self._manifest(path))
             except (self.studio.StudioError, OSError, ValueError, TypeError):
                 continue
-        order = {version: position for position, version in enumerate(self.publication_index()["versions"])}
+        order = {version: position for position, version in enumerate(index["versions"])}
         return sorted(records, key=lambda item: (item["version"] in order, order.get(item["version"], -1), item["createdAt"], item["path"], item["version"]))
 
     def file(self, version, relative):
@@ -1487,7 +1520,7 @@ class DesignState:
             offline_required = True
         counts, inventory_valid = coverage_counts(
             studio, root, coverage, evidence, validation_cache, offline_required)
-        artworks, art_warnings = self.library.discover()
+        artworks, art_warnings = self.library.discover(limit=MAX_SNAPSHOT_ITEMS)
         artworks = artworks[:MAX_SNAPSHOT_ITEMS]
         warnings.extend(art_warnings)
         published_art = []
@@ -2342,11 +2375,12 @@ class DesignServer:
         self.close_lock = threading.RLock()
         self.http = self.local = self.run_lock = self.temporary = self.state = None
         self.threads = []
-        self._event_clients = set()
-        self._events_lock = threading.Lock()
         self._event_revision = None
         self._mutation_condition = threading.Condition()
         self._active_mutations = 0
+        self._event_clients = set()
+        self._events_lock = threading.Lock()
+        self._watcher_thread = None
 
     @contextmanager
     def admit_mutation(self):
@@ -2570,6 +2604,7 @@ class DesignServer:
                 thread.start()
                 self.threads.append(thread)
             watcher = threading.Thread(target=self.watch, daemon=True)
+            self._watcher_thread = watcher
             watcher.start()
             self.threads.append(watcher)
             return self
@@ -2609,7 +2644,7 @@ class DesignServer:
                                       "lines": [re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", "UI Design status unavailable: " + str(exc)), self.url], "error": str(exc)})
                     except OSError:
                         pass
-        self.close()
+        self.close(wait=False)
 
     def serve(self):
         self.start()
@@ -2626,16 +2661,25 @@ class DesignServer:
                 signal.signal(sig, handler)
         return {"status": "PASS", "stopped": True}
 
-    def close(self):
-        with self.close_lock:
+    def close(self, *, wait=True):
+        if not self.close_lock.acquire(blocking=wait):
+            return
+        try:
             if self.closed.is_set():
                 return
             self.stop.set()
             self.close_event_clients()
+            deadline = time.monotonic() + SHUTDOWN_TIMEOUT_SECONDS
+            watcher = self._watcher_thread
+            if watcher and watcher is not threading.current_thread() and watcher.ident is not None:
+                watcher.join(max(0.0, deadline - time.monotonic()))
+                if watcher.is_alive():
+                    raise RuntimeError("Design server watcher did not stop before cleanup deadline")
             with self._mutation_condition:
-                deadline = time.monotonic() + 6
                 while self._active_mutations and time.monotonic() < deadline:
                     self._mutation_condition.wait(max(0.0, deadline - time.monotonic()))
+                if self._active_mutations:
+                    raise RuntimeError("Design server mutations did not drain before cleanup deadline")
             try:
                 for index, server in enumerate((self.http, self.local)):
                     if server:
@@ -2645,7 +2689,7 @@ class DesignServer:
                         server.server_close()
                 for thread in self.threads[:2]:
                     if thread is not threading.current_thread():
-                        thread.join(timeout=3)
+                        thread.join()
                 if self.temporary and self.temporary.exists():
                     shutil.rmtree(self.temporary)
                 lock = self.state.lock if self.state else self.close_lock
@@ -2662,6 +2706,8 @@ class DesignServer:
                     self.run_lock.__exit__()
                     self.run_lock = None
             self.closed.set()
+        finally:
+            self.close_lock.release()
 
 
 def remove_stale_temporary(studio, root, locator):

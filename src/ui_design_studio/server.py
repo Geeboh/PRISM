@@ -198,33 +198,37 @@ def create_server(repo: Path | str, dashboard_host: str = "127.0.0.1", dashboard
                 ).hexdigest()
         else:
             idempotency_key = "call-" + secrets.token_hex(16)
-
-        def apply(connection):
-            result = callback()
-            if not isinstance(result, dict):
-                raise OperationRejected("INVALID_RESULT", "Public mutation returned an invalid result")
-            if run_root is not None:
-                updated = engine.read_json(engine.safe_path(run_root, "run.json"))
-                encoded = json.dumps(updated, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-                changed = connection.execute(
-                    "UPDATE runs SET status = ?, stage = ?, revision = revision + 1, payload_json = ? "
-                    "WHERE run_id = ? AND project_id = ?",
-                    (updated.get("status", "pending"), updated.get("phase", "assessment"), encoded, run_id, bound_project),
-                ).rowcount
-                if changed != 1:
-                    raise OperationRejected("STATE_CONFLICT", "Run projection was not updated")
-            return OperationResult(result, (
-                EventDraft(run_id, command, {"runId": run_id, "command": command}),
-            ))
-
-        receipt = command_store.run_operation(
+        receipt = command_store.begin_external_operation(
             realm=bound_project,
             actor=bound_actor["principal"],
             command=command,
             idempotency_key=idempotency_key,
             request=request,
-            callback=apply,
         )
+        if receipt.replayed:
+            if receipt.status == "in_progress":
+                return {"status": "FAIL", "error": "An earlier mutation has an unresolved outcome; reconcile it before retrying.",
+                        "receipt": receipt.as_dict()}
+            if receipt.status == "failed":
+                receipt = command_store.retry_external_operation(receipt.operation_id)
+            else:
+                return {"status": "PASS" if receipt.status == "committed" else "FAIL",
+                        **receipt.result, "receipt": receipt.as_dict()}
+        try:
+            result = callback()
+            if not isinstance(result, dict):
+                raise OperationRejected("INVALID_RESULT", "Public mutation returned an invalid result")
+            if run_root is not None:
+                sync_command_projection(run_root)
+            receipt = command_store.finish_external_operation(
+                receipt.operation_id,
+                result,
+                (EventDraft(run_id, command, {"runId": run_id, "command": command}),),
+            )
+        except Exception as exc:
+            error = {"code": "MUTATION_FAILED", "message": str(exc), "retry": "reconcile", "fieldErrors": []}
+            receipt = command_store.fail_external_operation(receipt.operation_id, error)
+            return {"status": "FAIL", "error": str(exc), "errorDetail": error, "receipt": receipt.as_dict()}
         return {**receipt.result, "receipt": receipt.as_dict()}
 
     session = DashboardSession(root, host=dashboard_host, port=dashboard_port, lan_address=lan_address)
@@ -335,6 +339,8 @@ def create_server(repo: Path | str, dashboard_host: str = "127.0.0.1", dashboard
         if payload.get("projectId") not in (None, bound_project):
             raise ValueError("Command payload project scope is bound to this MCP adapter")
         command = envelope.get("command")
+        if command == "approval.decide":
+            raise ValueError("Approval decisions are submitted in the authenticated browser dashboard")
         if command in {"project.initialize", "run.create"}:
             payload["projectId"] = bound_project
         if command == "project.initialize":

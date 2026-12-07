@@ -287,10 +287,26 @@ class ThemeLifecycle:
             _assert_no_symlinks(backup)
             if _digest_tree(backup) != receipt.previous_digest:
                 raise ThemeLifecycleError("Theme backup changed; refusing destructive restore")
-        shutil.rmtree(target)
-        if receipt.previous_digest is not None:
-            backup.rename(target)
-        _fsync_directory(target.parent)
+        staging = Path(tempfile.mkdtemp(prefix="theme-restore-", dir=target.parent))
+        staged_target = staging / target.name
+        try:
+            target.rename(staged_target)
+            if receipt.previous_digest is not None:
+                backup.rename(target)
+            _fsync_directory(target.parent)
+        except BaseException:
+            if staged_target.exists() and receipt.previous_digest is not None and target.exists() and not backup.exists():
+                target.rename(backup)
+            if staged_target.exists():
+                staged_target.rename(target)
+                try:
+                    _fsync_directory(target.parent)
+                except OSError:
+                    pass
+            if not staged_target.exists():
+                shutil.rmtree(staging, ignore_errors=True)
+            raise
+        shutil.rmtree(staging, ignore_errors=True)
         active = _safe_child(self.state_root, "active.json")
         if active.is_file():
             try:

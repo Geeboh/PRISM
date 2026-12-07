@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -77,6 +78,49 @@ class PrismCoreTests(unittest.TestCase):
         Path(first["path"]).write_bytes(b"corrupt")
         with self.assertRaises(IntegrityError):
             self.store.read_artifact(first["digest"])
+
+    def test_failed_artifact_insert_removes_new_blob(self):
+        content = b"artifact-row-failure"
+        digest = hashlib.sha256(content).hexdigest()
+        with self.store.transaction() as connection:
+            connection.execute(
+                "CREATE TRIGGER reject_artifact_insert BEFORE INSERT ON artifacts "
+                "BEGIN SELECT RAISE(ABORT, 'simulated artifact insert failure'); END"
+            )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.publish_artifact(content, "application/octet-stream")
+        blob = self.store.blob_root / "sha256" / digest[:2] / digest
+        self.assertFalse(blob.exists())
+        with self.store.transaction() as connection:
+            self.assertIsNone(connection.execute("SELECT 1 FROM artifacts WHERE digest = ?", (digest,)).fetchone())
+
+
+    def test_external_operation_claims_before_file_work_and_replays_receipt(self):
+        request = {"runId": "run", "operation": "file-work"}
+        claimed = self.store.begin_external_operation(
+            realm="project", actor="tester", command="file-work",
+            idempotency_key="file-work", request=request,
+        )
+        self.assertEqual(claimed.status, "in_progress")
+        replay = self.store.begin_external_operation(
+            realm="project", actor="tester", command="file-work",
+            idempotency_key="file-work", request=request,
+        )
+        self.assertTrue(replay.replayed)
+        self.assertEqual(replay.status, "in_progress")
+        failed = self.store.fail_external_operation(claimed.operation_id, {"code": "MUTATION_FAILED"})
+        self.assertEqual(failed.status, "failed")
+        retried = self.store.retry_external_operation(claimed.operation_id)
+        self.assertEqual(retried.status, "in_progress")
+        finished = self.store.finish_external_operation(claimed.operation_id, {"status": "PASS"})
+        self.assertEqual(finished.status, "committed")
+        final = self.store.begin_external_operation(
+            realm="project", actor="tester", command="file-work",
+            idempotency_key="file-work", request=request,
+        )
+        self.assertTrue(final.replayed)
+        self.assertEqual(final.result, {"status": "PASS"})
+
     def test_schema_rejects_newer_metadata_and_state_symlink(self):
         newer = self.root / "newer.sqlite3"
         connection = sqlite3.connect(newer)
