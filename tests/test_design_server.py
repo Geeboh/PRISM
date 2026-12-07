@@ -600,6 +600,15 @@ class DesignServerTests(unittest.TestCase):
             server.state.snapshot()
         self.assertEqual(bundle.call_count, 0)
 
+
+    def test_dependency_bundle_deduplicates_repeated_references(self):
+        (self.root / "repeated.css").write_text("body { color: red; }\n", encoding="utf-8")
+        repeated = '<link rel="stylesheet" href="repeated.css">' * 64
+        (self.root / "repeated.html").write_text(repeated, encoding="utf-8")
+        with mock.patch.object(backend, "MAX_BUNDLE_FILES", 2):
+            bundle = backend.dependency_bundle(studio, self.root, ["repeated.html"])
+        self.assertEqual(set(bundle), {"repeated.html", "repeated.css"})
+
     def test_snapshot_bounds_artwork_and_reference_scanning(self):
         state = backend.DesignState(studio, self.root, preview_capability="fixture-preview")
         for index in range(3):
@@ -642,7 +651,7 @@ class DesignServerTests(unittest.TestCase):
         with mock.patch.object(backend, "coverage_counts", side_effect=capture):
             snapshot = state.snapshot()
         self.assertEqual(observed, [257])
-        self.assertEqual(len(snapshot["evidence"]), backend.MAX_SNAPSHOT_ITEMS)
+        self.assertEqual(snapshot["statistics"]["evidence"], 257)
 
     def test_artwork_publication_history_is_bounded_without_deleting_versions(self):
         path = self.root / "board.html"

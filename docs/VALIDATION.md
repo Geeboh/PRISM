@@ -8,7 +8,7 @@ The M8 gate receipt binds artifact verification to the source commit and manifes
 | Check | Observed result | Scope |
 | --- | --- | --- |
 | Core and web receipts | PASS | M0-M8 focused gates on the clean candidate |
-| Full Python suite | PASS; 397 tests and 230 subtests | `tests`, excluding the browser matrix |
+| Full Python suite | PASS; 399 tests and 230 subtests | `tests`, excluding the browser matrix |
 | Dashboard browser matrix | PASS; 15 tests | Chromium, Firefox, and WebKit |
 | Standalone OMP host regression | PASS; 53 tests | Live no-tools RPC readiness and UI Design Studio discovery |
 | Rebuild-pack tests | PASS; 19 tests and 40 subtests | `.prism-rebuild/tools/test_tools.py` |

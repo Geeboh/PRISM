@@ -15,7 +15,7 @@ PRISM Studio 2.0.12 ships runtime safety and release-evidence fixes after the 2.
 
 ## Verification
 
-- Python suite: 397 tests and 230 subtests.
+- Python suite: 399 tests and 230 subtests.
 - Browser suite: 15 tests.
 - Node extension suite: 53 tests.
 - Rebuild-pack suite: 19 tests and 40 subtests.

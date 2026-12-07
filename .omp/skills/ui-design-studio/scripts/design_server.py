@@ -690,9 +690,10 @@ class References(HTMLParser):
 def dependency_bundle(studio, root, inputs, warnings=None):
     """Return original bytes keyed by every explicit input and local dependency."""
     need(studio, isinstance(inputs, (list, tuple)), "Bundle inputs must be a sequence")
-    pending = list(inputs)
+    pending = list(dict.fromkeys(inputs))
     need(studio, len(pending) <= MAX_BUNDLE_FILES, "Bundle contains too many files")
     files = {}
+    scheduled = set(pending)
     total_bytes = 0
     while pending:
         relative = pending.pop()
@@ -729,9 +730,10 @@ def dependency_bundle(studio, root, inputs, warnings=None):
                     raise
                 warnings.append(f"Preview dependency {relative}: {exc}")
                 continue
-            if target and target not in files:
+            if target and target not in files and target not in scheduled:
                 need(studio, len(files) + len(pending) < MAX_BUNDLE_FILES, "Bundle contains too many files")
                 pending.append(target)
+                scheduled.add(target)
     return files
 
 
@@ -1708,7 +1710,7 @@ class DesignState:
                     "id", "themeId", "mode", "phase", "status", "scope", "scopeSchemaVersion", "scopeRationale")},
                 "server": self.server_details(), "gates": gates, "coverage": counts,
                 "nextAction": next_action, "blockers": blockers, "warnings": warnings, "workers": workers, "tasks": tasks,
-                "statistics": {"artworks": len(published_art), "references": len(published_references), "workers": len(workers), "tasks": len(tasks), "evidence": len(evidence_view), "passedEvidence": len(fresh), "elapsedSeconds": elapsed},
+                "statistics": {"artworks": len(published_art), "references": len(published_references), "workers": len(workers), "tasks": len(tasks), "evidence": len(evidence), "passedEvidence": len(fresh), "elapsedSeconds": elapsed},
                 "artworks": published_art, "references": published_references, "evidence": published_evidence, "approvals": approvals,
                 "decisions": [{key: decision[key] for key in ("stage", "actor", "outcome", "rationale", "recordedAt", "optionId", "inputsDigest", "attachments", "annotations") if key in decision}
                               for decision in decisions["decisions"][-MAX_SNAPSHOT_ITEMS:]]}
