@@ -626,6 +626,24 @@ class DesignServerTests(unittest.TestCase):
         self.assertEqual(len(second_page["items"]), 1)
         self.assertIsNone(second_page["nextCursor"])
 
+    def test_snapshot_validates_full_evidence_before_projection_truncation(self):
+        run_path = self.root / "run.json"
+        run = studio.read_json(run_path)
+        run["evidence"] = [{"id": f"evidence-{index}", "kind": "review", "status": "passed"} for index in range(257)]
+        write_json(run_path, run)
+        observed = []
+        original = backend.coverage_counts
+
+        def capture(*arguments, **keywords):
+            observed.append(len(arguments[3]))
+            return original(*arguments, **keywords)
+
+        state = backend.DesignState(studio, self.root, preview_capability="fixture-preview")
+        with mock.patch.object(backend, "coverage_counts", side_effect=capture):
+            snapshot = state.snapshot()
+        self.assertEqual(observed, [257])
+        self.assertEqual(len(snapshot["evidence"]), backend.MAX_SNAPSHOT_ITEMS)
+
     def test_artwork_publication_history_is_bounded_without_deleting_versions(self):
         path = self.root / "board.html"
         library = backend.ArtworkLibrary(studio, self.root)

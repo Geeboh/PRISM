@@ -1508,12 +1508,14 @@ class DesignState:
         coverage = studio.read_json(studio.safe_path(root, "coverage.json"))
         decisions, latest = latest_decisions(studio, root)
         evidence = run.get("evidence", [])
+        evidence_view = evidence
         if not isinstance(evidence, list):
             evidence = []
+            evidence_view = []
             warnings.append("run.evidence is not a list")
         elif len(evidence) > MAX_SNAPSHOT_ITEMS:
             warnings.append(f"Evidence projection truncated at {MAX_SNAPSHOT_ITEMS} records.")
-            evidence = evidence[:MAX_SNAPSHOT_ITEMS]
+            evidence_view = evidence[:MAX_SNAPSHOT_ITEMS]
         try:
             offline_required, unused = studio.check_project_context(root, run, [])
         except (studio.StudioError, OSError, ValueError, TypeError, KeyError):
@@ -1535,7 +1537,7 @@ class DesignState:
             item["downloadUrl"] = item["url"]
             published_references.append(item)
         published_evidence = []
-        for entry in evidence[:MAX_SNAPSHOT_ITEMS]:
+        for entry in evidence_view:
             if isinstance(entry, dict):
                 item = {key: entry[key] for key in ("id", "kind", "status", "path", "sha256", "reviewer", "recordedAt", "inputs", "inputsDigest", "reason") if key in entry}
                 if isinstance(item.get("inputs"), list):
@@ -1706,7 +1708,7 @@ class DesignState:
                     "id", "themeId", "mode", "phase", "status", "scope", "scopeSchemaVersion", "scopeRationale")},
                 "server": self.server_details(), "gates": gates, "coverage": counts,
                 "nextAction": next_action, "blockers": blockers, "warnings": warnings, "workers": workers, "tasks": tasks,
-                "statistics": {"artworks": len(published_art), "references": len(published_references), "workers": len(workers), "tasks": len(tasks), "evidence": len(evidence), "passedEvidence": len(fresh), "elapsedSeconds": elapsed},
+                "statistics": {"artworks": len(published_art), "references": len(published_references), "workers": len(workers), "tasks": len(tasks), "evidence": len(evidence_view), "passedEvidence": len(fresh), "elapsedSeconds": elapsed},
                 "artworks": published_art, "references": published_references, "evidence": published_evidence, "approvals": approvals,
                 "decisions": [{key: decision[key] for key in ("stage", "actor", "outcome", "rationale", "recordedAt", "optionId", "inputsDigest", "attachments", "annotations") if key in decision}
                               for decision in decisions["decisions"][-MAX_SNAPSHOT_ITEMS:]]}
