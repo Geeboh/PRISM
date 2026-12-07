@@ -1167,6 +1167,7 @@ def validate_active_theme(registry, ids):
     require(isinstance(active.get("activationReceipt"), str) and active["activationReceipt"].strip()
             and len(active["activationReceipt"]) <= 128, "Existing active theme receipt is invalid")
 
+<<<<<<< HEAD
 @contextmanager
 def registry_lock(themes):
     lock = safe_path(themes, ".registry.lock", must_exist=False)
@@ -1182,6 +1183,8 @@ def registry_lock(themes):
         lock.unlink(missing_ok=True)
 
 
+=======
+>>>>>>> origin/main
 def registry_read(root):
     path = root / "registry.json"
     if not path.exists():
