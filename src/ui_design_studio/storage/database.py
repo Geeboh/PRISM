@@ -20,6 +20,8 @@ KNOWN_OLDER_SCHEMA_VERSIONS = frozenset({"1.0.0"})
 MAX_JSON_BYTES = 8 * 1024 * 1024
 MAX_IDENTIFIER_LENGTH = 128
 OUTBOX_LEASE_SECONDS = 60.0
+EXTERNAL_OPERATION_STALE_SECONDS = 300.0
+
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 
 
@@ -441,6 +443,28 @@ class StateStore:
                 (operation_id,),
             )
             return OperationReceipt(operation_id, row["command"], "in_progress", row["request_fingerprint"], {}, (), row["created_at"])
+
+    def recover_external_operation(self, operation_id: str) -> OperationReceipt:
+        _bounded_text(operation_id, "Operation ID")
+        with self.transaction() as connection:
+            row = connection.execute("SELECT * FROM operations WHERE operation_id = ?", (operation_id,)).fetchone()
+            if row is None:
+                raise StateError("External operation was not found")
+            if row["status"] != "in_progress":
+                return self._receipt(row, replayed=True)
+            try:
+                created_at = datetime.fromisoformat(row["created_at"])
+            except ValueError as exc:
+                raise StateError("External operation timestamp is invalid") from exc
+            if datetime.now(timezone.utc) - created_at < timedelta(seconds=EXTERNAL_OPERATION_STALE_SECONDS):
+                raise StateError("External operation is still active")
+            error = {"code": "OPERATION_INTERRUPTED", "message": "The prior process ended before completing this mutation.", "retry": "reconcile", "fieldErrors": []}
+            result = {"error": error}
+            connection.execute(
+                "UPDATE operations SET status = 'failed', result_json = ?, event_ids_json = '[]' WHERE operation_id = ?",
+                (_canonical(result).decode("utf-8"), operation_id),
+            )
+            return OperationReceipt(operation_id, row["command"], "failed", row["request_fingerprint"], result, (), row["created_at"])
 
     def finish_external_operation(
         self,

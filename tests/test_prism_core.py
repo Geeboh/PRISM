@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -180,6 +181,21 @@ class PrismCoreTests(unittest.TestCase):
         )
         self.assertTrue(final.replayed)
         self.assertEqual(final.result, {"status": "PASS"})
+
+
+    def test_stale_external_operation_can_recover_after_restart(self):
+        request = {"runId": "run", "operation": "restart-recovery"}
+        claimed = self.store.begin_external_operation(
+            realm="project", actor="tester", command="restart-recovery",
+            idempotency_key="restart-recovery", request=request,
+        )
+        stale = (datetime.now(timezone.utc) - timedelta(seconds=301)).isoformat()
+        with self.store.transaction() as connection:
+            connection.execute("UPDATE operations SET created_at = ? WHERE operation_id = ?", (stale, claimed.operation_id))
+        recovered = self.store.recover_external_operation(claimed.operation_id)
+        self.assertEqual(recovered.status, "failed")
+        retried = self.store.retry_external_operation(claimed.operation_id)
+        self.assertEqual(retried.status, "in_progress")
 
     def test_schema_rejects_newer_metadata_and_state_symlink(self):
         newer = self.root / "newer.sqlite3"

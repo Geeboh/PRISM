@@ -1084,8 +1084,7 @@ class ArtworkLibrary:
              and all(isinstance(value, str) and HASH.fullmatch(value) for value in index["versions"])
              and len(index["versions"]) == len(set(index["versions"])), "Invalid artwork publication index")
         if len(index["versions"]) > MAX_HISTORY:
-            index["versions"] = index["versions"][-MAX_HISTORY:]
-            self.studio.atomic_json(self.studio.safe_path(self.directory, "index.json", must_exist=False), index)
+            index = {**index, "versions": index["versions"][-MAX_HISTORY:]}
         return index
 
     def remember(self, relative, version):

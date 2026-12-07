@@ -207,8 +207,11 @@ def create_server(repo: Path | str, dashboard_host: str = "127.0.0.1", dashboard
         )
         if receipt.replayed:
             if receipt.status == "in_progress":
-                return {"status": "FAIL", "error": "An earlier mutation has an unresolved outcome; reconcile it before retrying.",
-                        "receipt": receipt.as_dict()}
+                try:
+                    receipt = command_store.recover_external_operation(receipt.operation_id)
+                except Exception:
+                    return {"status": "FAIL", "error": "An earlier mutation has an unresolved outcome; reconcile it before retrying.",
+                            "receipt": receipt.as_dict()}
             if receipt.status == "failed":
                 receipt = command_store.retry_external_operation(receipt.operation_id)
             else:
