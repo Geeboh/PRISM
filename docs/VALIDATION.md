@@ -1,6 +1,6 @@
 # Release validation
 
-## Version 2.0.11 candidate · 27 November 2026 UTC
+## Version 2.0.12 candidate · 7 December 2026 UTC
 
 This release record covers the PRISM Studio remediation release, the standalone MCP adapter, the project-local installer, the authenticated dashboard, and release packaging. Human participant research remains deferred by project policy.
 The M8 gate receipt binds artifact verification to the source commit and manifest digest. Historical validation sections below are retained as historical records.
@@ -13,7 +13,7 @@ The M8 gate receipt binds artifact verification to the source commit and manifes
 | Standalone OMP host regression | PASS; 53 tests | Live no-tools RPC readiness and UI Design Studio discovery |
 | Rebuild-pack tests | PASS; 19 tests and 40 subtests | `.prism-rebuild/tools/test_tools.py` |
 | Python distributions | PASS | Wheel, sdist, and source ZIP built from the current source |
-| Manifest and archive verification | PASS; 202 source hashes | `scripts/package_release.py --check`, ZIP CRC, sidecar, and private-path exclusion |
+| Manifest and archive verification | PASS; 203 source hashes | `scripts/package_release.py --check`, ZIP CRC, sidecar, and private-path exclusion |
 | Installer regression | PASS | Project-local install, update, restore, conflict, and portability behavior |
 | Node extension suite | PASS; 53 tests | `tests/test_progress_extension.mjs` |
 | M8 reproducibility | PASS | Source ZIP, sdist, and wheel rebuilt and byte-compared with current source |
