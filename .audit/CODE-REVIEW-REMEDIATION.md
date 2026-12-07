@@ -1,7 +1,7 @@
 # PRISM Studio full code review remediation checklist
 
-Reviewed: 2026-11-27  
-Source: current `overhaul/prism-v2` checkout, version 2.0.10  
+Reviewed: 2026-11-27
+Source: current `overhaul/prism-v2` checkout, version 2.0.10
 Assumed load: one local operator or small trusted design team, concurrent OMP/MCP/dashboard processes, long-lived run histories, and user-supplied project assets.
 
 ## What this repo does
