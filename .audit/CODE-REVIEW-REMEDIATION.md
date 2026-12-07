@@ -1,7 +1,7 @@
 # PRISM Studio full code review remediation checklist
 
-Reviewed: 2026-11-27  
-Source: current `overhaul/prism-v2` checkout, version 2.0.10  
+Reviewed: 2026-11-27
+Source: current `overhaul/prism-v2` checkout, version 2.0.10
 Assumed load: one local operator or small trusted design team, concurrent OMP/MCP/dashboard processes, long-lived run histories, and user-supplied project assets.
 
 ## What this repo does
@@ -25,7 +25,7 @@ PRISM Studio installs OMP design skills, exposes an MCP runtime, stores transact
 
 ### 1. [ ] Close filesystem path escapes in lifecycle identifiers
 
-**Severity:** P0 security and data loss  
+**Severity:** P0 security and data loss
 **Evidence:** `src/ui_design_studio/theme_lifecycle.py:51-70`, `src/ui_design_studio/migration.py:219-239`, `src/ui_design_studio/server.py:112`, `.omp/skills/ui-design-studio/scripts/design_server.py:2177-2182`
 
 - **What this is:** Receipt IDs, migration IDs, and the project state path select durable files and directories.
@@ -37,7 +37,7 @@ PRISM Studio installs OMP design skills, exposes an MCP runtime, stores transact
 
 ### 2. [ ] Keep optimized bytes separate from transport compression
 
-**Severity:** P1 correctness  
+**Severity:** P1 correctness
 **Evidence:** `.omp/skills/ui-design-studio/scripts/optimization.py:421-449`, `.omp/skills/ui-design-studio/scripts/design_server.py:1897-1915`, `.omp/skills/ui-design-studio/dashboard/dashboard.js:1360-1368`
 
 - **What this is:** Optimization produces an optimized resource plus optional gzip and Brotli transport artifacts.
@@ -49,7 +49,7 @@ PRISM Studio installs OMP design skills, exposes an MCP runtime, stores transact
 
 ### 3. [ ] Replace unsafe lexical minifiers and sanitize before external SVG tools
 
-**Severity:** P1 correctness and security  
+**Severity:** P1 correctness and security
 **Evidence:** `.omp/skills/ui-design-studio/scripts/optimization.py:186-304`, `:318-409`
 
 - **What this is:** Built-in minifiers and external tools transform user assets.
@@ -60,7 +60,7 @@ PRISM Studio installs OMP design skills, exposes an MCP runtime, stores transact
 
 ### 4. [ ] Unify the public run state and authority model
 
-**Severity:** P1 integrity  
+**Severity:** P1 integrity
 **Evidence:** `src/ui_design_studio/server.py:202-220`, `:265-321`, `src/ui_design_studio/application/commands.py:82-119`
 
 - **What this is:** Public MCP tools expose both the legacy JSON engine and the SQLite command engine.
@@ -72,7 +72,7 @@ PRISM Studio installs OMP design skills, exposes an MCP runtime, stores transact
 
 ### 5. [ ] Make run, migration, registry, and theme transitions crash-atomic
 
-**Severity:** P1 data loss  
+**Severity:** P1 data loss
 **Evidence:** `.omp/skills/ui-design-studio/scripts/studio.py:1556-1577`, `:1643-1723`, `.omp/skills/ui-design-studio/scripts/design_server.py:843-881`, `src/ui_design_studio/migration.py:273-369`, `src/ui_design_studio/theme_lifecycle.py:114-172`
 
 - **What this is:** These flows perform read-modify-write operations across durable files.
@@ -83,7 +83,7 @@ PRISM Studio installs OMP design skills, exposes an MCP runtime, stores transact
 
 ### 6. [ ] Enforce SQLite schema compatibility and durable outbox delivery
 
-**Severity:** P1 data integrity  
+**Severity:** P1 data integrity
 **Evidence:** `src/ui_design_studio/storage/database.py:206-212`, `:498-516`
 
 - **What this is:** SQLite stores commands, events, projections, and outbox delivery state.
@@ -94,7 +94,7 @@ PRISM Studio installs OMP design skills, exposes an MCP runtime, stores transact
 
 ### 7. [ ] Finish the artifact and approval transaction contract
 
-**Severity:** P1 integrity  
+**Severity:** P1 integrity
 **Evidence:** `src/ui_design_studio/application/commands.py:108-156`, `.omp/skills/ui-design-studio/scripts/design_server.py:791-840`, `:2110-2115`
 
 - **What this is:** Approvals bind an actor, immutable bytes, annotations, dependency scope, and a run revision.
@@ -105,7 +105,7 @@ PRISM Studio installs OMP design skills, exposes an MCP runtime, stores transact
 
 ### 8. [ ] Enforce terminal governance and provider transitions
 
-**Severity:** P1 accounting and concurrency  
+**Severity:** P1 accounting and concurrency
 **Evidence:** `src/ui_design_studio/domain/governance.py:107-128`, `:230-250`, `src/ui_design_studio/domain/provider.py:47-75`
 
 - **What this is:** Budget reservations, worker leases, and provider attempts prevent duplicate work and charges.
@@ -116,7 +116,7 @@ PRISM Studio installs OMP design skills, exposes an MCP runtime, stores transact
 
 ### 9. [ ] Bound references, optimization results, snapshots, and subprocess work
 
-**Severity:** P1 availability  
+**Severity:** P1 availability
 **Evidence:** `.omp/skills/ui-design-studio/scripts/design_server.py:335-394`, `:923-1021`, `:1268-1521`, `.omp/skills/ui-design-studio/scripts/optimization.py:487-538`, `:592-659`
 
 - **What this is:** Each run retains references, artwork, decisions, history, optimization inputs, outputs, and compressed variants.
@@ -127,7 +127,7 @@ PRISM Studio installs OMP design skills, exposes an MCP runtime, stores transact
 
 ### 10. [ ] Repair live update ordering, reconnect, and task provenance
 
-**Severity:** P1 live correctness  
+**Severity:** P1 live correctness
 **Evidence:** `.omp/skills/ui-design-studio/dashboard/dashboard.js:254-263`, `:365-418`, `.omp/skills/ui-design-studio/scripts/design_server.py:1389-1396`, `.omp/extensions/ui-design-progress.ts:435-443`
 
 - **What this is:** HTTP bootstrap, SSE, and OMP observer files feed the same dashboard state.
@@ -138,7 +138,7 @@ PRISM Studio installs OMP design skills, exposes an MCP runtime, stores transact
 
 ### 11. [ ] Restore the control-port and selected-director boundaries
 
-**Severity:** P1 security contract  
+**Severity:** P1 security contract
 **Evidence:** `.omp/skills/ui-design-studio/scripts/design_server.py:1857-1968`, `:2121-2289`, `tests/test_design_server.py:225-258`, `:1200-1234`
 
 - **What this is:** A loopback control listener should expose identity and shutdown only. Task projection should use the selected director or observer source.
@@ -149,7 +149,7 @@ PRISM Studio installs OMP design skills, exposes an MCP runtime, stores transact
 
 ### 12. [ ] Prevent private-tree packaging and milestone receipt forgery
 
-**Severity:** P1 release security  
+**Severity:** P1 release security
 **Evidence:** `scripts/package_release.py:20-63`, `tools/run_prism_milestone_tests.py:14-23`
 
 - **What this is:** Release packaging must exclude private data; milestone receipts must represent repository tests.
@@ -160,7 +160,7 @@ PRISM Studio installs OMP design skills, exposes an MCP runtime, stores transact
 
 ### 13. [ ] Restore release-evidence integrity
 
-**Severity:** P1 release trust  
+**Severity:** P1 release trust
 **Evidence:** `.prism-rebuild/MANIFEST.sha256`, `.prism-rebuild/knowledge/rules.json`, `tools/run_prism_m8_checks.py:12-23`, `.github/workflows/prism-release.yml:24-28`, `docs/VALIDATION.md:3-17`
 
 - **What this is:** Manifests, milestone receipts, CI, and validation records are release claims.
@@ -173,7 +173,7 @@ PRISM Studio installs OMP design skills, exposes an MCP runtime, stores transact
 
 ### 14. [ ] Make optimization settings and results truthful
 
-**Severity:** P2 product correctness  
+**Severity:** P2 product correctness
 **Evidence:** `.omp/skills/ui-design-studio/scripts/optimization.py:32-45`, `:90-124`, `:369-409`, `:476-501`, `.omp/skills/ui-design-studio/dashboard/dashboard.js:1304-1419`, `:2399-2405`
 
 - **Problem:** `quality` is unused. Per-tool HTML/CSS/JS toggles are ignored. OptiPNG supersedes pngcrush rather than composing or choosing explicitly. `jpegoptim` writes to its existing source path and fails. Preset UI values conflict with backend defaults. Example POST ignores submitted unsaved settings. Result validation checks sizes, not hashes. SSE updates do not refresh a nonempty optimization panel.
@@ -183,7 +183,7 @@ PRISM Studio installs OMP design skills, exposes an MCP runtime, stores transact
 
 ### 15. [ ] Serialize dashboard async state and make draft persistence observable
 
-**Severity:** P2 UI correctness and privacy  
+**Severity:** P2 UI correctness and privacy
 **Evidence:** `.omp/skills/ui-design-studio/dashboard/dashboard.js:47-78`, `:656-679`, `:1081-1090`, `:1242-1285`, `:1647`, `:1790-1794`, `:2069-2120`
 
 - **Problem:** Usage range responses can arrive out of order. Repeated requests create parallel poll chains. Text-reference previews race `showModal()`. SSE rerenders remove the stored focus target. Restored attachment IDs collide. Drafts duplicate base64 and data URLs, silently fail on storage errors, remain after submission, and contradict docs claiming memory-only edits.
@@ -193,7 +193,7 @@ PRISM Studio installs OMP design skills, exposes an MCP runtime, stores transact
 
 ### 16. [ ] Make usage telemetry safe and scalable
 
-**Severity:** P2 security and performance  
+**Severity:** P2 security and performance
 **Evidence:** `.omp/skills/ui-design-studio/scripts/usage.py:145-190`, `:242-301`, `:303-330`
 
 - **Problem:** Every record reparses and rewrites the full file, making append work quadratic. At 10,000 records or 8 MiB, new telemetry fails forever instead of applying retention. CSV cells can begin with spreadsheet formulas. `OMPUsageProbe.snapshot()` contains an unreachable duplicate block.
@@ -203,7 +203,7 @@ PRISM Studio installs OMP design skills, exposes an MCP runtime, stores transact
 
 ### 17. [ ] Align theme activation, knowledge selection, and runtime validation contracts
 
-**Severity:** P2 contract integrity  
+**Severity:** P2 contract integrity
 **Evidence:** `.omp/skills/ui-design-studio/scripts/studio.py:363`, `:1152-1164`, `:1686-1724`, `src/ui_design_studio/server.py:276-321`
 
 - **Problem:** `activeTheme` is not schema-validated and can name an unregistered/stale theme. Registration writes activation-like metadata without a host adapter receipt. Public worker packets bypass knowledge-rule selection. Static CSS validation can pass without an adapter/runtime check.
@@ -213,7 +213,7 @@ PRISM Studio installs OMP design skills, exposes an MCP runtime, stores transact
 
 ### 18. [ ] Expand CI to cover shipped behavior and actual artifacts
 
-**Severity:** P2 regression risk  
+**Severity:** P2 regression risk
 **Evidence:** `.github/workflows/prism-release.yml:21-28`, `tests/test_mcp_package.py:24-33`, `tests/test_install.py:44-53`
 
 - **Problem:** CI omits dashboard browser, Node extension, design server, global install/settings/cleanup, optimization, usage, and rebuild-pack suites. Wheels are tested from checkout, not from the extracted sdist. Installer tests use a tiny synthetic payload rather than shipped assets.
@@ -223,7 +223,7 @@ PRISM Studio installs OMP design skills, exposes an MCP runtime, stores transact
 
 ### 19. [ ] Bound and page dashboard/session projections
 
-**Severity:** P2 performance  
+**Severity:** P2 performance
 **Evidence:** `src/ui_design_studio/dashboard.py:732-741`, `.omp/skills/ui-design-studio/scripts/design_server.py:1497-1521`, `:1820-1854`, `.omp/extensions/ui-design-progress.ts:184-192`
 
 - **Problem:** Session listing scans every run with four workers. Status files and SSE frames copy full artwork, references, approvals, decisions, history, usage, and optimization projections. The extension rejects status above 8 MiB.
@@ -235,7 +235,7 @@ PRISM Studio installs OMP design skills, exposes an MCP runtime, stores transact
 
 ### 20. [ ] Remove stale generated docs, dead compatibility code, and fragile suppressions
 
-**Severity:** P3 maintainability  
+**Severity:** P3 maintainability
 **Evidence:** `docs/documenter/01-overview.md:1-8`, `docs/RELEASE-v2.0.6.md:1-5`, `.omp/skills/ui-design-studio/scripts/studio.py:1505-1507`, `.omp/skills/ui-design-studio/scripts/optimization.py:140,415`, `src/ui_design_studio/server.py:131-132`, `.omp/extensions/ui-design-progress.ts:33-34`, `:387-395`, `:1120-1123`
 
 - **Problem:** Fresh installs copy documentation claiming version 1.4.3. Release 2.0.6 has duplicate contradictory summaries. An ignored compatibility parameter remains. Brotli uses bare type suppressions. FastMCP private fields and handwritten host types are unversioned upgrade contracts. Broad catches hide discovery/timer failures.

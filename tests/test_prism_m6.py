@@ -7,6 +7,7 @@ from unittest import mock
 
 from ui_design_studio.knowledge import KnowledgeError, load_rules, select_rules
 from ui_design_studio.theme_lifecycle import ThemeLifecycle, ThemeLifecycleError
+import ui_design_studio.theme_lifecycle as theme_lifecycle
 
 
 class M6Tests(unittest.TestCase):
@@ -122,6 +123,67 @@ class M6Tests(unittest.TestCase):
             with self.assertRaises(ThemeLifecycleError):
                 lifecycle.restore(receipt)
             self.assertEqual((target / "theme.css").read_text(encoding="utf-8"), "v2")
+
+    def test_restore_keeps_target_when_backup_rename_fails(self):
+        with TemporaryDirectory() as root:
+            root = Path(root)
+            source = root / "source"
+            source.mkdir()
+            (source / "theme.css").write_text("installed", encoding="utf-8")
+            target = root / "target"
+            target.mkdir()
+            (target / "theme.css").write_text("previous", encoding="utf-8")
+            lifecycle = ThemeLifecycle(root / "state")
+            receipt = lifecycle.install(source, target, theme_id="fixture", scope="dashboard", receipt_id="theme-rename")
+            backup = lifecycle._backup_path("theme-rename")
+            original_rename = Path.rename
+
+            def fail_backup_rename(path, destination):
+                if path == backup:
+                    raise OSError("synthetic backup rename failure")
+                return original_rename(path, destination)
+
+            with mock.patch.object(Path, "rename", fail_backup_rename):
+                with self.assertRaisesRegex(OSError, "synthetic backup rename failure"):
+                    lifecycle.restore(receipt)
+            self.assertEqual((target / "theme.css").read_text(encoding="utf-8"), "installed")
+            self.assertEqual((backup / "theme.css").read_text(encoding="utf-8"), "previous")
+
+    def test_restore_rolls_back_when_parent_fsync_fails(self):
+        with TemporaryDirectory() as root:
+            root = Path(root)
+            source = root / "source"
+            source.mkdir()
+            (source / "theme.css").write_text("installed", encoding="utf-8")
+            target = root / "target"
+            target.mkdir()
+            (target / "theme.css").write_text("previous", encoding="utf-8")
+            lifecycle = ThemeLifecycle(root / "state")
+            receipt = lifecycle.install(source, target, theme_id="fixture", scope="dashboard", receipt_id="theme-fsync")
+            backup = lifecycle._backup_path("theme-fsync")
+
+            with mock.patch.object(theme_lifecycle, "_fsync_directory",
+                                   side_effect=[OSError("synthetic directory fsync failure"), None]):
+                with self.assertRaisesRegex(OSError, "synthetic directory fsync failure"):
+                    lifecycle.restore(receipt)
+            self.assertEqual((target / "theme.css").read_text(encoding="utf-8"), "installed")
+            self.assertEqual((backup / "theme.css").read_text(encoding="utf-8"), "previous")
+
+    def test_restore_fsync_failure_keeps_target_when_no_backup(self):
+        with TemporaryDirectory() as root:
+            root = Path(root)
+            source = root / "source"
+            source.mkdir()
+            (source / "theme.css").write_text("installed", encoding="utf-8")
+            target = root / "target"
+            lifecycle = ThemeLifecycle(root / "state")
+            receipt = lifecycle.install(source, target, theme_id="fixture", scope="dashboard", receipt_id="theme-no-backup")
+
+            with mock.patch.object(theme_lifecycle, "_fsync_directory",
+                                   side_effect=[OSError("synthetic directory fsync failure"), None]):
+                with self.assertRaisesRegex(OSError, "synthetic directory fsync failure"):
+                    lifecycle.restore(receipt)
+            self.assertEqual((target / "theme.css").read_text(encoding="utf-8"), "installed")
 
 
 if __name__ == "__main__":

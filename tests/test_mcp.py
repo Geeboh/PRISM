@@ -97,7 +97,7 @@ class MCPProtocolTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(read, write, read_timeout_seconds=timedelta(seconds=30)) as client:
                 initialized = await client.initialize()
                 self.assertEqual(initialized.serverInfo.name, "UI Design Studio")
-                self.assertEqual(initialized.serverInfo.version, "2.0.10")
+                self.assertEqual(initialized.serverInfo.version, "2.0.12")
                 yield client, process
 
     async def call(self, client, tool_name, **arguments):
@@ -232,6 +232,21 @@ class MCPProtocolTests(unittest.IsolatedAsyncioTestCase):
         async with self.connect() as (client, unused):
             result = await self.call_failure(client, "ui_design_command", envelope=envelope)
             self.assertIn("sourceRoot", json.dumps(result.structuredContent))
+
+    async def test_command_approval_is_browser_only(self):
+        bound_project = "repo-" + hashlib.sha256(str(self.repo.resolve()).encode()).hexdigest()[:32]
+        envelope = {
+            "command": "approval.decide",
+            "operationId": "approval-browser-only",
+            "idempotencyKey": "approval-browser-only",
+            "actor": {"principal": "mcp-" + bound_project, "kind": "agent", "mode": "guided"},
+            "scope": {"projectId": bound_project},
+            "expectedVersions": [],
+            "payload": {"runId": "run", "artifactDigest": "a" * 64, "outcome": "approved"},
+        }
+        async with self.connect() as (client, unused):
+            result = await self.call_failure(client, "ui_design_command", envelope=envelope)
+            self.assertIn("browser dashboard", result.structuredContent["error"])
 
     async def test_start_resume_progress_artwork_and_review_preserve_pending_gates(self):
         async with self.connect() as (client, unused):

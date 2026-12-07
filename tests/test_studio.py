@@ -704,16 +704,44 @@ class StudioTests(unittest.TestCase):
             studio.registry_read(path.parent)
 
 
-    def test_registration_respects_project_budget_and_concurrent_lock(self):
+    def test_registration_respects_project_budget_and_process_safe_registry_lock(self):
         root = fixture_run(self.repo, self.theme)
         write_json(self.repo / "ui-design-studio.json", {"schemaVersion": "1.0", "budgets": {"maxThemeRawBytes": 10}})
         with self.assertRaisesRegex(studio.StudioError, "Project maxThemeRawBytes exceeded"):
             studio.register_theme(self.repo, "fixture", root)
         (self.repo / "ui-design-studio.json").unlink()
         lock = self.repo / "themes/.registry.lock"
+        backup = self.repo / "themes/.registry-backups/registry.json"
+        write_json(backup, {"schemaVersion": "1.0", "defaultTheme": None, "themes": []})
+        code = """
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("studio", sys.argv[1])
+studio = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(studio)
+try:
+    if sys.argv[2] == "register_theme":
+        studio.register_theme(sys.argv[3], "fixture", sys.argv[4])
+    else:
+        studio.restore_theme(sys.argv[3], sys.argv[4])
+except studio.StudioError as exc:
+    if "Registry is locked" not in str(exc):
+        raise
+    print(exc)
+else:
+    raise SystemExit("operation did not honor registry lock")
+"""
         lock.write_text("Synthetic active finalization", encoding="utf-8")
-        with self.assertRaisesRegex(studio.StudioError, "Registry is locked"):
-            studio.register_theme(self.repo, "fixture", root)
+        for operation, arguments in (
+                ("register_theme", (self.repo, root)),
+                ("restore_theme", (self.repo, backup))):
+            result = subprocess.run(
+                [sys.executable, "-c", code, str(SCRIPT), operation,
+                 *(str(argument) for argument in arguments)],
+                capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Registry is locked", result.stdout)
         self.assertTrue(lock.exists())
 
 

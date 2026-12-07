@@ -600,6 +600,73 @@ class DesignServerTests(unittest.TestCase):
             server.state.snapshot()
         self.assertEqual(bundle.call_count, 0)
 
+
+    def test_dependency_bundle_deduplicates_repeated_references(self):
+        (self.root / "repeated.css").write_text("body { color: red; }\n", encoding="utf-8")
+        repeated = '<link rel="stylesheet" href="repeated.css">' * 64
+        (self.root / "repeated.html").write_text(repeated, encoding="utf-8")
+        with mock.patch.object(backend, "MAX_BUNDLE_FILES", 2):
+            bundle = backend.dependency_bundle(studio, self.root, ["repeated.html"])
+        self.assertEqual(set(bundle), {"repeated.html", "repeated.css"})
+
+    def test_snapshot_bounds_artwork_and_reference_scanning(self):
+        state = backend.DesignState(studio, self.root, preview_capability="fixture-preview")
+        for index in range(3):
+            (self.root / f"board-{index}.png").write_bytes(PNG)
+            state.references.store({
+                "id": f"ref-{index}", "category": "reference", "title": f"Reference {index}",
+                "originalName": f"reference-{index}.txt", "mimeType": "text/plain",
+                "data": base64.b64encode(f"Reference {index}".encode()).decode("ascii"),
+            })
+        original_retain = state.library.retain
+        with mock.patch.object(backend, "MAX_SNAPSHOT_ITEMS", 2), \
+                mock.patch.object(backend, "MAX_REFERENCES", 2), \
+                mock.patch.object(state.library, "retain", wraps=original_retain) as retain:
+            snapshot = state.snapshot()
+        self.assertEqual(retain.call_count, 2)
+        self.assertEqual(snapshot["statistics"]["artworks"], 2)
+        self.assertEqual(snapshot["statistics"]["references"], 2)
+        self.assertEqual(len(snapshot["artworks"]), 2)
+        self.assertEqual(len(snapshot["references"]), 2)
+        first_page = backend.status_page(snapshot, "artworks", page_size=1)
+        self.assertEqual(first_page["total"], 2)
+        self.assertEqual(first_page["nextCursor"], f"{snapshot['revision']}:1")
+        second_page = backend.status_page(snapshot, "artworks", page_size=1, cursor=first_page["nextCursor"])
+        self.assertEqual(len(second_page["items"]), 1)
+        self.assertIsNone(second_page["nextCursor"])
+
+    def test_snapshot_validates_full_evidence_before_projection_truncation(self):
+        run_path = self.root / "run.json"
+        run = studio.read_json(run_path)
+        run["evidence"] = [{"id": f"evidence-{index}", "kind": "review", "status": "passed"} for index in range(257)]
+        write_json(run_path, run)
+        observed = []
+        original = backend.coverage_counts
+
+        def capture(*arguments, **keywords):
+            observed.append(len(arguments[3]))
+            return original(*arguments, **keywords)
+
+        state = backend.DesignState(studio, self.root, preview_capability="fixture-preview")
+        with mock.patch.object(backend, "coverage_counts", side_effect=capture):
+            snapshot = state.snapshot()
+        self.assertEqual(observed, [257])
+        self.assertEqual(snapshot["statistics"]["evidence"], 257)
+
+    def test_artwork_publication_history_is_bounded_without_deleting_versions(self):
+        path = self.root / "board.html"
+        library = backend.ArtworkLibrary(studio, self.root)
+        versions = []
+        for content in ("First board", "Second board", "Third board"):
+            path.write_text(f"<h1>{content}</h1>", encoding="utf-8")
+            record, unused = library.retain("board.html")
+            versions.append(record["version"])
+        with mock.patch.object(backend, "MAX_HISTORY", 2):
+            index = library.publication_index()
+            self.assertEqual(index["versions"], versions[-2:])
+            self.assertEqual(len(library.records()), 2)
+        self.assertTrue(all((library.directory / version).is_dir() for version in versions))
+
     def test_rejected_approval_status_is_persisted_for_other_consumers(self):
         request = self.plan("rejected-review")
         server = self.start()
@@ -1352,11 +1419,82 @@ class DesignServerTests(unittest.TestCase):
         self.assertTrue((self.root / "board.html").exists())
         self.assertTrue(backend.cleanup(studio, self.root)["alreadyStopped"])
 
-    def test_delayed_watcher_cannot_recreate_or_overwrite_runtime_after_shutdown(self):
+    def test_close_waits_for_active_mutations_before_runtime_cleanup(self):
+        server = self.start()
+        entered, release, close_done = threading.Event(), threading.Event(), threading.Event()
+        errors = []
+        def mutation():
+            with server.admit_mutation():
+                entered.set()
+                release.wait(20)
+        def close_server():
+            try:
+                server.close()
+            except BaseException as exc:
+                errors.append(exc)
+            finally:
+                close_done.set()
+        worker = threading.Thread(target=mutation)
+        worker.start()
+        self.addCleanup(worker.join, 10)
+        self.assertTrue(entered.wait(5))
+        closer = threading.Thread(target=close_server)
+        closer.start()
+        self.addCleanup(closer.join, 10)
+        self.addCleanup(release.set)
+        self.assertTrue(server.stop.wait(5))
+        self.assertFalse(close_done.wait(6.2))
+        self.assertTrue(server.temporary.exists())
+        self.assertTrue((self.root / ".design-server.json").exists())
+        release.set()
+        self.assertTrue(close_done.wait(5))
+        closer.join()
+        worker.join()
+        self.assertFalse(errors)
+        self.assertFalse(server.temporary.exists())
+        self.assertFalse((self.root / ".design-server.json").exists())
+
+    def test_close_timeout_preserves_runtime_for_retry(self):
+        server = self.start()
+        entered, release, close_done = threading.Event(), threading.Event(), threading.Event()
+        errors = []
+
+        def mutation():
+            with server.admit_mutation():
+                entered.set()
+                release.wait(5)
+
+        def close_server():
+            try:
+                server.close()
+            except BaseException as exc:
+                errors.append(exc)
+            finally:
+                close_done.set()
+
+        worker = threading.Thread(target=mutation)
+        worker.start()
+        self.assertTrue(entered.wait(5))
+        with mock.patch.object(backend, "SHUTDOWN_TIMEOUT_SECONDS", 0.05):
+            closer = threading.Thread(target=close_server)
+            closer.start()
+            self.assertTrue(close_done.wait(2))
+            closer.join()
+        self.assertTrue(errors)
+        self.assertTrue(server.temporary.exists())
+        self.assertTrue((self.root / ".design-server.json").exists())
+        release.set()
+        worker.join(5)
+        server.close()
+        self.assertFalse(server.temporary.exists())
+        self.assertFalse((self.root / ".design-server.json").exists())
+
+    def test_delayed_watcher_is_drained_before_runtime_cleanup(self):
         for fail_after_release in (False, True):
             with self.subTest(error_fallback=fail_after_release):
                 server = self.start(interval=0.01)
-                entered, released = threading.Event(), threading.Event()
+                entered, released, close_done = threading.Event(), threading.Event(), threading.Event()
+                errors = []
                 self.addCleanup(released.set)
                 publish = server.publish_status
                 def delayed_publish():
@@ -1366,19 +1504,32 @@ class DesignServerTests(unittest.TestCase):
                     if fail_after_release:
                         raise studio.StudioError("Synthetic delayed watcher failure")
                     return publish()
+                def close_server():
+                    try:
+                        server.close()
+                    except BaseException as exc:
+                        errors.append(exc)
+                    finally:
+                        close_done.set()
                 with mock.patch.object(server, "publish_status", side_effect=delayed_publish):
                     self.assertTrue(entered.wait(5))
-                    server.close()
+                    closer = threading.Thread(target=close_server)
+                    closer.start()
+                    self.assertTrue(server.stop.wait(5))
+                    self.assertFalse(close_done.wait(0.1))
+                    self.assertTrue((self.root / ".design-server.json").exists())
+                    self.assertTrue((self.root / ".design-status.json").exists())
+                    released.set()
+                    self.assertTrue(close_done.wait(5))
+                    closer.join()
+                    self.assertFalse(errors)
                     self.assertFalse((self.root / ".design-server.json").exists())
                     self.assertFalse((self.root / ".design-status.json").exists())
+                    self.assertFalse(server._watcher_thread.is_alive())
                     replacement = self.start()
-                    released.set()
-                    server.threads[-1].join(timeout=5)
-                    self.assertFalse(server.threads[-1].is_alive())
                     self.assertEqual(studio.read_json(self.root / ".design-server.json")["instanceId"], replacement.instance_id)
                     self.assertEqual(studio.read_json(self.root / ".design-status.json")["instanceId"], replacement.instance_id)
                     replacement.close()
-
     def test_second_server_cannot_steal_run_lock_or_remove_owner_locator(self):
         server = self.start()
         contender = backend.DesignServer(studio, self.root)

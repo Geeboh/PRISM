@@ -20,6 +20,8 @@ KNOWN_OLDER_SCHEMA_VERSIONS = frozenset({"1.0.0"})
 MAX_JSON_BYTES = 8 * 1024 * 1024
 MAX_IDENTIFIER_LENGTH = 128
 OUTBOX_LEASE_SECONDS = 60.0
+EXTERNAL_OPERATION_STALE_SECONDS = 300.0
+
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 
 
@@ -393,6 +395,111 @@ class StateStore:
             )
             return OperationReceipt(operation_id, command, status, request_fingerprint, result, tuple(event_ids), now)
 
+    def begin_external_operation(
+        self,
+        *,
+        realm: str,
+        actor: str,
+        command: str,
+        idempotency_key: str,
+        request: dict,
+        operation_id: str | None = None,
+    ) -> OperationReceipt:
+        for value, label in ((realm, "Operation realm"), (actor, "Operation actor"), (command, "Operation command"), (idempotency_key, "Operation idempotency key")):
+            _bounded_text(value, label)
+        if operation_id is not None:
+            _bounded_text(operation_id, "Operation ID")
+        request_bytes = _canonical(request)
+        if len(request_bytes) > MAX_JSON_BYTES:
+            raise StateError("Operation request is too large")
+        request_fingerprint = _digest(request_bytes)
+        now = _now()
+        with self.transaction() as connection:
+            existing = connection.execute(
+                "SELECT * FROM operations WHERE realm = ? AND actor = ? AND command = ? AND idempotency_key = ?",
+                (realm, actor, command, idempotency_key),
+            ).fetchone()
+            if existing is not None:
+                if existing["request_fingerprint"] != request_fingerprint:
+                    raise IdempotencyConflict("Idempotency key was reused with different command input")
+                return self._receipt(existing, replayed=True)
+            operation_id = operation_id or _identifier("op")
+            connection.execute(
+                "INSERT INTO operations(operation_id, realm, actor, command, idempotency_key, request_fingerprint, status, result_json, event_ids_json, created_at) VALUES (?, ?, ?, ?, ?, ?, 'in_progress', '{}', '[]', ?)",
+                (operation_id, realm, actor, command, idempotency_key, request_fingerprint, now),
+            )
+        return OperationReceipt(operation_id, command, "in_progress", request_fingerprint, {}, (), now)
+
+    def retry_external_operation(self, operation_id: str) -> OperationReceipt:
+        _bounded_text(operation_id, "Operation ID")
+        with self.transaction() as connection:
+            row = connection.execute("SELECT * FROM operations WHERE operation_id = ?", (operation_id,)).fetchone()
+            if row is None:
+                raise StateError("External operation was not found")
+            if row["status"] != "failed":
+                raise StateError("Only failed external operations can be retried")
+            connection.execute(
+                "UPDATE operations SET status = 'in_progress', result_json = '{}', event_ids_json = '[]' WHERE operation_id = ?",
+                (operation_id,),
+            )
+            return OperationReceipt(operation_id, row["command"], "in_progress", row["request_fingerprint"], {}, (), row["created_at"])
+
+    def recover_external_operation(self, operation_id: str) -> OperationReceipt:
+        _bounded_text(operation_id, "Operation ID")
+        with self.transaction() as connection:
+            row = connection.execute("SELECT * FROM operations WHERE operation_id = ?", (operation_id,)).fetchone()
+            if row is None:
+                raise StateError("External operation was not found")
+            if row["status"] != "in_progress":
+                return self._receipt(row, replayed=True)
+            try:
+                created_at = datetime.fromisoformat(row["created_at"])
+            except ValueError as exc:
+                raise StateError("External operation timestamp is invalid") from exc
+            if datetime.now(timezone.utc) - created_at < timedelta(seconds=EXTERNAL_OPERATION_STALE_SECONDS):
+                raise StateError("External operation is still active")
+            error = {"code": "OPERATION_INTERRUPTED", "message": "The prior process ended before completing this mutation.", "retry": "reconcile", "fieldErrors": []}
+            result = {"error": error}
+            connection.execute(
+                "UPDATE operations SET status = 'failed', result_json = ?, event_ids_json = '[]' WHERE operation_id = ?",
+                (_canonical(result).decode("utf-8"), operation_id),
+            )
+            return OperationReceipt(operation_id, row["command"], "failed", row["request_fingerprint"], result, (), row["created_at"])
+
+    def finish_external_operation(
+        self,
+        operation_id: str,
+        result: dict,
+        events: tuple[EventDraft, ...] = (),
+    ) -> OperationReceipt:
+        with self.transaction() as connection:
+            row = connection.execute("SELECT * FROM operations WHERE operation_id = ?", (operation_id,)).fetchone()
+            if row is None:
+                raise StateError("External operation was not found")
+            if row["status"] != "in_progress":
+                return self._receipt(row, replayed=True)
+            event_ids = self._append_events(connection, events, row["created_at"])
+            encoded_result = _canonical(result).decode("utf-8")
+            connection.execute(
+                "UPDATE operations SET status = 'committed', result_json = ?, event_ids_json = ? WHERE operation_id = ?",
+                (encoded_result, json.dumps(event_ids, separators=(",", ":")), operation_id),
+            )
+            return OperationReceipt(operation_id, row["command"], "committed", row["request_fingerprint"], result, tuple(event_ids), row["created_at"])
+
+    def fail_external_operation(self, operation_id: str, error: dict) -> OperationReceipt:
+        with self.transaction() as connection:
+            row = connection.execute("SELECT * FROM operations WHERE operation_id = ?", (operation_id,)).fetchone()
+            if row is None:
+                raise StateError("External operation was not found")
+            if row["status"] != "in_progress":
+                return self._receipt(row, replayed=True)
+            result = {"error": error}
+            connection.execute(
+                "UPDATE operations SET status = 'failed', result_json = ?, event_ids_json = '[]' WHERE operation_id = ?",
+                (_canonical(result).decode("utf-8"), operation_id),
+            )
+            return OperationReceipt(operation_id, row["command"], "failed", row["request_fingerprint"], result, (), row["created_at"])
+
     def _receipt(self, row: sqlite3.Row, *, replayed: bool) -> OperationReceipt:
         return OperationReceipt(
             operation_id=row["operation_id"],
@@ -553,32 +660,57 @@ class StateStore:
         target = _safe_child(self.blob_root, Path("sha256") / digest[:2] / digest)
         target.parent.mkdir(parents=True, exist_ok=True)
         _absolute_without_symlinks(target.parent)
-        if target.exists():
-            self._verify_blob(target, digest)
-        else:
-            with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".stage-", delete=False) as handle:
-                temporary = Path(handle.name)
-                handle.write(content)
-                handle.flush()
-                os.fsync(handle.fileno())
+        temporary = None
+        created_blob = False
+        try:
+            if not target.exists():
+                with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".stage-", delete=False) as handle:
+                    temporary = Path(handle.name)
+                    handle.write(content)
+                    handle.flush()
+                    os.fsync(handle.fileno())
             try:
-                if target.exists():
-                    self._verify_blob(target, digest)
-                else:
-                    os.replace(temporary, target)
-                    directory = os.open(target.parent, os.O_RDONLY)
-                    try:
-                        os.fsync(directory)
-                    finally:
-                        os.close(directory)
-            finally:
+                with self.transaction() as connection:
+                    if target.exists():
+                        self._verify_blob(target, digest)
+                    else:
+                        if temporary is None:
+                            with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".stage-", delete=False) as handle:
+                                temporary = Path(handle.name)
+                                handle.write(content)
+                                handle.flush()
+                                os.fsync(handle.fileno())
+                        try:
+                            os.link(temporary, target)
+                        except FileExistsError:
+                            self._verify_blob(target, digest)
+                        else:
+                            created_blob = True
+                            directory = os.open(target.parent, os.O_RDONLY)
+                            try:
+                                os.fsync(directory)
+                            finally:
+                                os.close(directory)
+                    connection.execute(
+                        "INSERT OR IGNORE INTO artifacts(digest, blob_path, byte_length, mime_type, created_at) VALUES (?, ?, ?, ?, ?)",
+                        (digest, str(target), len(content), mime_type, _now()),
+                    )
+            except BaseException:
+                if created_blob:
+                    with self.transaction() as connection:
+                        existing = connection.execute("SELECT 1 FROM artifacts WHERE digest = ?", (digest,)).fetchone()
+                        if existing is None:
+                            target.unlink(missing_ok=True)
+                            directory = os.open(target.parent, os.O_RDONLY)
+                            try:
+                                os.fsync(directory)
+                            finally:
+                                os.close(directory)
+                raise
+            return {"digest": digest, "bytes": len(content), "mimeType": mime_type, "path": str(target)}
+        finally:
+            if temporary is not None:
                 temporary.unlink(missing_ok=True)
-        with self.transaction() as connection:
-            connection.execute(
-                "INSERT OR IGNORE INTO artifacts(digest, blob_path, byte_length, mime_type, created_at) VALUES (?, ?, ?, ?, ?)",
-                (digest, str(target), len(content), mime_type, _now()),
-            )
-        return {"digest": digest, "bytes": len(content), "mimeType": mime_type, "path": str(target)}
 
     def read_artifact(self, digest: str) -> bytes:
         if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
