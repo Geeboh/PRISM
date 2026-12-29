@@ -44,6 +44,8 @@ After reviewing and testing the complete source tree:
 .venv-release/bin/python scripts/package_release.py --output dist/PRISM-Studio-2.0.12.zip
 ```
 
+An existing release at the requested output path is reused without recompression or replacement only when the SHA-256 sidecar, current source manifest, complete archive member set, member bytes, modes and timestamps agree. Missing or invalid retained artifacts follow the transactional build path. Independent reproducibility checks still build into a fresh temporary destination.
+
 The builder regenerates `MANIFEST.sha256`, writes the ZIP and a SHA-256 sidecar, reopens the ZIP, checks every entry against its source bytes and checks CRCs. Entries have deterministic ordering, release-date timestamps and portable file modes. `install.sh` and the project wrapper retain executable permissions.
 
 Only the declared source directories and root release files are packaged. Virtual environments, bytecode caches, Git metadata, installation backups and generated project runs are excluded. Review the source tree for private material before distribution; an allowlist is not a general secret scanner. Do not distribute a used project directory as if it were the clean package.
