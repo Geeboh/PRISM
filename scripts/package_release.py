@@ -148,6 +148,37 @@ def build(output: Path, check: bool = False) -> dict:
     prefix = f"ui-design-studio-v{release['version']}"
     release_day = dt.date.fromisoformat(release["releaseDate"])
     timestamp = (release_day.year, release_day.month, release_day.day, 0, 0, 0)
+    # STD-REUSE-01: a retained release is useful only if its exact bytes and
+    # complete member contract still match the requested source snapshot.
+    # Reproducibility qualification uses a fresh destination, not this path.
+    if output.is_file() and sidecar.is_file() and checksum_path.read_bytes() == expected_manifest:
+        try:
+            digest = sha(output.read_bytes())
+            if sidecar.read_text(encoding="utf-8") == f"{digest}  {output.name}\n":
+                with zipfile.ZipFile(output) as archive:
+                    infos = archive.infolist()
+                    names = [f"{prefix}/{path.relative_to(ROOT).as_posix()}" for path in paths]
+                    if archive.comment or [info.filename for info in infos] != names:
+                        raise ValueError("Retained archive member set differs")
+                    for info, path in zip(infos, paths):
+                        relative = path.relative_to(ROOT).as_posix()
+                        mode = 0o755 if relative in EXECUTABLE or path.suffix == ".sh" else 0o644
+                        data = content(path)
+                        if (info.date_time != timestamp or info.create_system != 3
+                                or info.external_attr != (stat.S_IFREG | mode) << 16
+                                or info.compress_type != zipfile.ZIP_DEFLATED
+                                or info.extra or info.comment or info.flag_bits & 1
+                                or info.file_size != len(data)
+                                or archive.read(info) != data):
+                            raise ValueError("Retained archive member differs")
+                assert_sources_unchanged()
+                return {"status": "PASS", "version": release["version"], "files": len(paths),
+                        "bytes": output.stat().st_size, "sha256": digest, "archive": str(output),
+                        "checksum": str(sidecar), "reused": True}
+        except (ValueError, OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError):
+            # A stale/incomplete archive is a cache miss. The existing transactional
+            # rebuild and rollback path remains responsible for replacement.
+            pass
     fd, temporary = tempfile.mkstemp(prefix=".ui-release-", suffix=".zip", dir=output.parent)
     os.close(fd)
     temp_path = Path(temporary)
@@ -234,7 +265,7 @@ def build(output: Path, check: bool = False) -> dict:
             manifest_backup.unlink(missing_ok=True)
     return {"status": "PASS", "version": release["version"], "files": len(paths),
             "bytes": output.stat().st_size, "sha256": digest, "archive": str(output),
-            "checksum": str(sidecar)}
+            "checksum": str(sidecar), "reused": False}
 
 
 def main() -> int:

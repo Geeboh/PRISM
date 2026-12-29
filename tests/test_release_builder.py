@@ -290,6 +290,39 @@ class ReleaseBuilderTests(unittest.TestCase):
         self.assertEqual(self.output.read_bytes(), b"Existing archive")
         self.assertEqual(sidecar.read_bytes(), b"Existing checksum")
 
+    def test_identical_retained_release_reused_without_writes(self):
+        self.clean_manifest()
+        first = builder.build(self.output)
+        sidecar = self.output.with_name(self.output.name + ".sha256")
+        paths = (self.output, sidecar, self.manifest)
+        identities = [(p.stat().st_ino, p.stat().st_mtime_ns) for p in paths]
+        with mock.patch.object(builder.tempfile, "mkstemp", side_effect=AssertionError("unneeded rebuild")):
+            second = builder.build(self.output)
+        self.assertTrue(second["reused"])
+        self.assertFalse(first["reused"])
+        self.assertEqual(second["sha256"], first["sha256"])
+        self.assertEqual([(p.stat().st_ino, p.stat().st_mtime_ns) for p in paths], identities)
+
+    def test_wrong_member_with_matching_sidecar_is_not_reused(self):
+        self.clean_manifest()
+        original = builder.build(self.output)
+        with zipfile.ZipFile(self.output, "a") as archive:
+            archive.writestr("unexpected.txt", b"unqualified")
+        sidecar = self.output.with_name(self.output.name + ".sha256")
+        sidecar.write_text(f"{hashlib.sha256(self.output.read_bytes()).hexdigest()}  release.zip\n")
+        repaired = builder.build(self.output)
+        self.assertFalse(repaired["reused"])
+        self.assertEqual(repaired["sha256"], original["sha256"])
+
+    def test_changed_source_is_not_reused(self):
+        self.clean_manifest()
+        first = builder.build(self.output)
+        (self.skill / "SKILL.md").write_text("Changed skill\n")
+        self.clean_manifest()
+        second = builder.build(self.output)
+        self.assertFalse(second["reused"])
+        self.assertNotEqual(first["sha256"], second["sha256"])
+
     def test_external_and_dist_outputs_remain_deterministic(self):
         self.clean_manifest()
         outputs = (self.output, self.root / "dist/release.zip")
